@@ -1,0 +1,34 @@
+[
+  {"name": "document_id", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "doc_hash", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "gcs_uri", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "source_channel", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "invoice_id", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "invoice_date", "type": "DATE", "mode": "NULLABLE"},
+  {"name": "due_date", "type": "DATE", "mode": "NULLABLE"},
+  {"name": "supplier_name", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "supplier_tax_id", "type": "STRING", "mode": "NULLABLE", "description": "PII/Tax Identifier - restrict access via IAM/column policy"},
+  {"name": "receiver_name", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "currency", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "subtotal", "type": "NUMERIC", "mode": "NULLABLE"},
+  {"name": "tax_amount", "type": "NUMERIC", "mode": "NULLABLE"},
+  {"name": "total_amount", "type": "NUMERIC", "mode": "NULLABLE"},
+  {"name": "purchase_order", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "average_confidence", "type": "FLOAT64", "mode": "NULLABLE"},
+  {"name": "processor_version", "type": "STRING", "mode": "NULLABLE"},
+  {
+    "name": "line_items",
+    "type": "RECORD",
+    "mode": "REPEATED",
+    "fields": [
+      {"name": "description", "type": "STRING", "mode": "NULLABLE"},
+      {"name": "quantity", "type": "NUMERIC", "mode": "NULLABLE"},
+      {"name": "unit_price", "type": "NUMERIC", "mode": "NULLABLE"},
+      {"name": "amount", "type": "NUMERIC", "mode": "NULLABLE"},
+      {"name": "product_code", "type": "STRING", "mode": "NULLABLE"},
+      {"name": "confidence", "type": "FLOAT64", "mode": "NULLABLE"}
+    ]
+  },
+  {"name": "trace_id", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "processed_at", "type": "TIMESTAMP", "mode": "REQUIRED"}
+]

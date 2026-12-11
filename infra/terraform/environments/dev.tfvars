@@ -1,0 +1,10 @@
+project_id                  = "ap-invoice-pipeline-dev"
+region                      = "us-central1"
+docai_location              = "us"
+environment                 = "dev"
+processor_image             = "us-central1-docker.pkg.dev/ap-invoice-pipeline-dev/ap/invoice-processor:dev"
+hitl_ui_image               = "us-central1-docker.pkg.dev/ap-invoice-pipeline-dev/ap/hitl-review-ui:dev"
+retraining_image            = "us-central1-docker.pkg.dev/ap-invoice-pipeline-dev/ap/docai-retraining:dev"
+active_processor_version_id = ""
+enable_psc_egress           = false
+min_global_confidence       = 0.80

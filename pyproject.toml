@@ -1,0 +1,31 @@
+[project]
+name = "gcp-ap-invoice-pipeline"
+version = "1.0.0"
+description = "Production-grade Automated Accounts Payable & Fraud-Gated Invoice Pipeline on GCP"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.3.0",
+    "pypdf>=4.2.0",
+    "pillow>=10.3.0",
+    "google-cloud-documentai>=2.29.0",
+    "google-cloud-storage>=2.17.0",
+    "google-cloud-pubsub>=2.21.0",
+    "google-cloud-bigquery>=3.25.0",
+    "google-cloud-firestore>=2.16.0",
+    "google-auth>=2.30.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "httpx>=0.27.0",
+    "reportlab>=4.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-v"

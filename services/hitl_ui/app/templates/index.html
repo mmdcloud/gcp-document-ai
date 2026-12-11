@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AP Fraud-Gated Invoice HITL Console</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #273449;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text);
+      display: grid; grid-template-rows: 58px 1fr; height: 100vh;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 20px; border-bottom: 1px solid var(--border); background: #0b1220;
+    }
+    header h1 { font-size: 16px; margin: 0; letter-spacing: 0.2px; }
+    .controls { display: flex; gap: 10px; align-items: center; }
+    select, input, textarea, button {
+      font-family: inherit; font-size: 13px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      padding: 7px 10px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: #0284c7; border-color: #0284c7; }
+    button.approve { background: #16a34a; border-color: #16a34a; }
+    button.reject { background: #dc2626; border-color: #dc2626; }
+    main {
+      display: grid; grid-template-columns: 340px 1fr 440px; height: calc(100vh - 58px);
+      overflow: hidden;
+    }
+    .col { border-right: 1px solid var(--border); overflow-y: auto; padding: 14px; }
+    .col:last-child { border-right: none; }
+    .queue-item {
+      padding: 12px; border: 1px solid var(--border); border-radius: 8px;
+      margin-bottom: 10px; cursor: pointer; background: var(--panel);
+    }
+    .queue-item.active { border-color: var(--accent); background: var(--panel-alt); }
+    .badge {
+      display: inline-block; padding: 2px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 600;
+    }
+    .badge.ok { background: rgba(34,197,94,0.18); color: #86efac; }
+    .badge.warn { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    .badge.err { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .issue-box {
+      background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.4);
+      border-radius: 8px; padding: 10px; margin-bottom: 14px; font-size: 12px;
+    }
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+    .field label { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    .preview-frame {
+      width: 100%; height: 100%; border: 1px solid var(--border); border-radius: 8px;
+      background: #020617;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+    .actions { display: flex; gap: 10px; margin-top: 12px; }
+    #statusBanner { margin-top: 10px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AP Fraud-Gated Invoice HITL Console</h1>
+    <div class="controls">
+      <select id="statusFilter" onchange="loadQueue()">
+        <option value="HITL_PENDING">Pending Review</option>
+        <option value="HITL_APPROVED">Approved</option>
+        <option value="REJECTED">Rejected</option>
+      </select>
+      <input id="reviewerId" value="ap-reviewer@company.com" placeholder="Reviewer ID" />
+      <button class="primary" onclick="loadQueue()">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="col" id="queueList"></section>
+    <section class="col" id="previewPane">
+      <p class="muted">Select a flagged invoice from the queue to inspect the source document.</p>
+    </section>
+    <section class="col" id="editorPane">
+      <p class="muted">Extracted fields, confidence scores, and gating rule checks appear here.</p>
+    </section>
+  </main>
+
+  <script>
+    let currentReview = null;
+
+    function confBadge(val) {
+      if (val === undefined || val === null) return '<span class="badge warn">n/a</span>';
+      const pct = (val * 100).toFixed(0) + '%';
+      if (val >= 0.85) return `<span class="badge ok">${pct}</span>`;
+      if (val >= 0.75) return `<span class="badge warn">${pct}</span>`;
+      return `<span class="badge err">${pct}</span>`;
+    }
+
+    async function loadQueue() {
+      const status = document.getElementById('statusFilter').value;
+      const res = await fetch(`/api/reviews?status=${encodeURIComponent(status)}`);
+      const items = await res.json();
+      const list = document.getElementById('queueList');
+      if (!items.length) {
+        list.innerHTML = '<p class="muted">No invoices in this queue.</p>';
+        return;
+      }
+      list.innerHTML = items.map(item => `
+        <div class="queue-item ${currentReview && currentReview.review_id === item.review_id ? 'active' : ''}"
+             onclick='selectReview(${JSON.stringify(item).replace(/'/g, "&#39;")})'>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>${item.extracted_invoice.invoice_id || '(missing ID)'}</strong>
+            ${confBadge(item.extracted_invoice.average_confidence)}
+          </div>
+          <div class="muted" style="margin-top:4px;">${item.extracted_invoice.supplier_name || 'Unknown Supplier'}</div>
+          <div class="muted" style="margin-top:4px;">
+            ${item.extracted_invoice.currency || ''} ${item.extracted_invoice.total_amount || '0.00'}
+            • ${item.validation_result.issues.length} issue(s)
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function selectReview(item) {
+      currentReview = item;
+      const preview = document.getElementById('previewPane');
+      const docUrl = `/api/reviews/${encodeURIComponent(item.review_id)}/document`;
+      if (item.mime_type === 'application/pdf') {
+        preview.innerHTML = `<iframe class="preview-frame" src="${docUrl}"></iframe>`;
+      } else {
+        preview.innerHTML = `<img src="${docUrl}" style="max-width:100%;border-radius:8px;border:1px solid var(--border);" />`;
+      }
+
+      const inv = item.corrected_invoice || item.extracted_invoice;
+      const conf = item.extracted_invoice.field_confidences || {};
+      const issuesHtml = item.validation_result.failure_reasons.length
+        ? `<div class="issue-box"><strong>Gating Failures:</strong><ul>${
+            item.validation_result.failure_reasons.map(r => `<li>${r}</li>`).join('')
+          }</ul></div>`
+        : '';
+
+      const readOnly = item.status !== 'HITL_PENDING';
+      document.getElementById('editorPane').innerHTML = `
+        ${issuesHtml}
+        <div class="field-grid">
+          <div class="field"><label>Invoice ID ${confBadge(conf.invoice_id)}</label><input id="f_invoice_id" value="${inv.invoice_id || ''}" /></div>
+          <div class="field"><label>Invoice Date ${confBadge(conf.invoice_date)}</label><input id="f_invoice_date" value="${inv.invoice_date || ''}" placeholder="YYYY-MM-DD" /></div>
+          <div class="field"><label>Supplier Name ${confBadge(conf.supplier_name)}</label><input id="f_supplier_name" value="${inv.supplier_name || ''}" /></div>
+          <div class="field"><label>Tax / GST ID ${confBadge(conf.supplier_tax_id)}</label><input id="f_supplier_tax_id" value="${inv.supplier_tax_id || ''}" /></div>
+          <div class="field"><label>Currency ${confBadge(conf.currency)}</label><input id="f_currency" value="${inv.currency || ''}" /></div>
+          <div class="field"><label>PO Number ${confBadge(conf.purchase_order)}</label><input id="f_purchase_order" value="${inv.purchase_order || ''}" /></div>
+          <div class="field"><label>Subtotal ${confBadge(conf.net_amount ?? conf.subtotal)}</label><input id="f_subtotal" value="${inv.subtotal ?? ''}" /></div>
+          <div class="field"><label>Tax Amount ${confBadge(conf.total_tax_amount ?? conf.tax_amount)}</label><input id="f_tax_amount" value="${inv.tax_amount ?? ''}" /></div>
+        </div>
+        <div class="field"><label>Total Amount ${confBadge(conf.total_amount)}</label><input id="f_total_amount" value="${inv.total_amount ?? ''}" /></div>
+        <div class="field"><label>Reviewer Notes</label><textarea id="f_notes" rows="2">${item.reviewer_notes || ''}</textarea></div>
+        ${readOnly ? `<p class="muted">Finalized as <strong>${item.status}</strong> by ${item.reviewer_id || 'reviewer'}</p>` : `
+          <div class="actions">
+            <button class="approve" onclick="submitDecision('approve')">Approve &amp; Export Label</button>
+            <button class="reject" onclick="submitDecision('reject')">Reject (Fraud/Invalid)</button>
+          </div>
+        `}
+        <div id="statusBanner"></div>
+      `;
+    }
+
+    async function submitDecision(action) {
+      if (!currentReview) return;
+      const reviewerId = document.getElementById('reviewerId').value.trim();
+      const base = currentReview.extracted_invoice;
+      const payload = {
+        action,
+        reviewer_id: reviewerId,
+        reviewer_notes: document.getElementById('f_notes').value,
+        corrected_invoice: action === 'approve' ? {
+          ...base,
+          invoice_id: document.getElementById('f_invoice_id').value || null,
+          invoice_date: document.getElementById('f_invoice_date').value || null,
+          supplier_name: document.getElementById('f_supplier_name').value || null,
+          supplier_tax_id: document.getElementById('f_supplier_tax_id').value || null,
+          currency: document.getElementById('f_currency').value || null,
+          purchase_order: document.getElementById('f_purchase_order').value || null,
+          subtotal: document.getElementById('f_subtotal').value || null,
+          tax_amount: document.getElementById('f_tax_amount').value || null,
+          total_amount: document.getElementById('f_total_amount').value || null,
+        } : null
+      };
+
+      const res = await fetch(`/api/reviews/${encodeURIComponent(currentReview.review_id)}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const body = await res.json();
+      const banner = document.getElementById('statusBanner');
+      if (!res.ok) {
+        banner.innerHTML = `<span style="color:#fca5a5;">Validation failed: ${JSON.stringify(body.detail)}</span>`;
+        return;
+      }
+      banner.innerHTML = `<span style="color:#86efac;">Saved (${body.status}). Retraining label: ${body.retraining_label_uri || 'n/a'}</span>`;
+      await loadQueue();
+    }
+
+    loadQueue();
+  </script>
+</body>
+</html>

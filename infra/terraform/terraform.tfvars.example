@@ -1,0 +1,11 @@
+project_id                  = "your-gcp-project-id"
+region                      = "us-central1"
+docai_location              = "us"
+environment                 = "dev"
+processor_image             = "us-central1-docker.pkg.dev/your-gcp-project-id/ap-pipeline/invoice-processor:latest"
+hitl_ui_image               = "us-central1-docker.pkg.dev/your-gcp-project-id/ap-pipeline/hitl-review-ui:latest"
+retraining_image            = "us-central1-docker.pkg.dev/your-gcp-project-id/ap-pipeline/docai-retraining:latest"
+active_processor_version_id = ""
+hitl_reviewer_members       = ["group:ap-reviewers@example.com"]
+pii_authorized_members      = ["group:ap-finance-admins@example.com"]
+alert_notification_channels = []

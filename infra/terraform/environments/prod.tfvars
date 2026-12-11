@@ -1,0 +1,10 @@
+project_id                  = "ap-invoice-pipeline-prod"
+region                      = "us-central1"
+docai_location              = "us"
+environment                 = "prod"
+processor_image             = "us-central1-docker.pkg.dev/ap-invoice-pipeline-prod/ap/invoice-processor:v1.0.0"
+hitl_ui_image               = "us-central1-docker.pkg.dev/ap-invoice-pipeline-prod/ap/hitl-review-ui:v1.0.0"
+retraining_image            = "us-central1-docker.pkg.dev/ap-invoice-pipeline-prod/ap/docai-retraining:v1.0.0"
+active_processor_version_id = "pretrained-invoice-v2.0-2024-01-01"
+enable_psc_egress           = true
+min_global_confidence       = 0.85

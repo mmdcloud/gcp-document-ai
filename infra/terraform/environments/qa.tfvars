@@ -1,0 +1,10 @@
+project_id                  = "ap-invoice-pipeline-qa"
+region                      = "us-central1"
+docai_location              = "us"
+environment                 = "qa"
+processor_image             = "us-central1-docker.pkg.dev/ap-invoice-pipeline-qa/ap/invoice-processor:qa"
+hitl_ui_image               = "us-central1-docker.pkg.dev/ap-invoice-pipeline-qa/ap/hitl-review-ui:qa"
+retraining_image            = "us-central1-docker.pkg.dev/ap-invoice-pipeline-qa/ap/docai-retraining:qa"
+active_processor_version_id = ""
+enable_psc_egress           = true
+min_global_confidence       = 0.80

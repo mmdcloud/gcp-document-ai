@@ -1,0 +1,30 @@
+terraform {
+  required_version = ">= 1.6.0"
+
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = ">= 5.30.0, < 7.0.0"
+    }
+    google-beta = {
+      source  = "hashicorp/google-beta"
+      version = ">= 5.30.0, < 7.0.0"
+    }
+  }
+
+  # Configure remote GCS state per environment:
+  # backend "gcs" {
+  #   bucket = "your-terraform-state-bucket"
+  #   prefix = "ap-invoice-pipeline"
+  # }
+}
+
+provider "google" {
+  project = var.project_id
+  region  = var.region
+}
+
+provider "google-beta" {
+  project = var.project_id
+  region  = var.region
+}
