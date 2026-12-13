@@ -4,7 +4,7 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Primary GCP region for Cloud Run, KMS, GCS, BigQuery, and Pub/Sub"
+  description = "Primary GCP region for Cloud Run, GCS, BigQuery, and Pub/Sub"
   type        = string
   default     = "us-central1"
 }
@@ -49,12 +49,6 @@ variable "active_processor_version_id" {
   description = "Pinned Document AI processor version ID. Leave empty to use default; promote separately after QA verification."
   type        = string
   default     = ""
-}
-
-variable "cmek_rotation_period" {
-  description = "KMS key automatic rotation period in seconds (default 90 days)"
-  type        = string
-  default     = "7776000s"
 }
 
 variable "vpc_cidr" {
@@ -103,4 +97,28 @@ variable "alert_notification_channels" {
   description = "Cloud Monitoring notification channel resource names for alerts"
   type        = list(string)
   default     = []
+}
+
+variable "create_firestore_database" {
+  description = "Whether Terraform should create the Firestore database (set false if reusing an existing database)"
+  type        = bool
+  default     = true
+}
+
+variable "firestore_database_id" {
+  description = "Firestore Native database ID (use a dedicated name like ap-invoices-dev if (default) already exists)"
+  type        = string
+  default     = "(default)"
+}
+
+variable "artifact_registry_repo_id" {
+  description = "Artifact Registry Docker repository ID to create for container images"
+  type        = string
+  default     = "ap-pipeline"
+}
+
+variable "create_artifact_registry" {
+  description = "Whether Terraform should create the Artifact Registry Docker repository (keep false if created by scripts/build_and_push.sh)"
+  type        = bool
+  default     = false
 }

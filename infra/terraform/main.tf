@@ -6,11 +6,11 @@ locals {
     "storage.googleapis.com",
     "bigquery.googleapis.com",
     "firestore.googleapis.com",
-    "cloudkms.googleapis.com",
     "compute.googleapis.com",
     "cloudscheduler.googleapis.com",
     "monitoring.googleapis.com",
     "logging.googleapis.com",
+    "artifactregistry.googleapis.com",
   ])
 
   raw_bucket_name           = "${var.project_id}-ap-raw-invoices-${var.environment}"
@@ -31,12 +31,13 @@ resource "google_project_service" "apis" {
   disable_on_destroy = false
 }
 
-module "kms" {
-  source          = "./modules/kms"
-  project_id      = var.project_id
-  region          = var.region
-  environment     = var.environment
-  rotation_period = var.cmek_rotation_period
+resource "google_artifact_registry_repository" "ap_pipeline" {
+  count         = var.create_artifact_registry ? 1 : 0
+  project       = var.project_id
+  location      = var.region
+  repository_id = var.artifact_registry_repo_id
+  format        = "DOCKER"
+  description   = "Container images for AP Invoice Pipeline services"
 
   depends_on = [google_project_service.apis]
 }
@@ -53,13 +54,13 @@ module "networking" {
 }
 
 module "data" {
-  source                 = "./modules/data"
-  project_id             = var.project_id
-  region                 = var.region
-  environment            = var.environment
-  bigquery_key_id        = module.kms.bigquery_key_id
-  kms_dependency         = module.kms
-  pii_authorized_members = var.pii_authorized_members
+  source                    = "./modules/data"
+  project_id                = var.project_id
+  region                    = var.region
+  environment               = var.environment
+  pii_authorized_members    = var.pii_authorized_members
+  create_firestore_database = var.create_firestore_database
+  firestore_database_id     = var.firestore_database_id
 
   depends_on = [google_project_service.apis]
 }
@@ -108,8 +109,6 @@ module "messaging" {
   source                  = "./modules/messaging"
   project_id              = var.project_id
   environment             = var.environment
-  pubsub_key_id           = module.kms.pubsub_key_id
-  kms_dependency          = module.kms
   processor_push_endpoint = module.compute.processor_push_endpoint
   pubsub_invoker_sa_email = module.compute.pubsub_invoker_sa_email
   processor_sa_email      = module.compute.processor_sa_email
@@ -121,8 +120,6 @@ module "storage" {
   project_id          = var.project_id
   region              = var.region
   environment         = var.environment
-  gcs_key_id          = module.kms.gcs_key_id
-  kms_dependency      = module.kms
   ingestion_topic_id  = module.messaging.ingestion_topic_id
   processor_sa_email  = module.compute.processor_sa_email
   hitl_ui_sa_email    = module.compute.hitl_ui_sa_email

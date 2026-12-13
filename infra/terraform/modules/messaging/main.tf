@@ -1,7 +1,5 @@
 variable "project_id" { type = string }
 variable "environment" { type = string }
-variable "pubsub_key_id" { type = string }
-variable "kms_dependency" { type = any }
 variable "processor_push_endpoint" { type = string }
 variable "pubsub_invoker_sa_email" { type = string }
 variable "processor_sa_email" { type = string }
@@ -12,27 +10,19 @@ data "google_project" "current" {
 }
 
 resource "google_pubsub_topic" "invoice_ingestion" {
-  name         = "invoice-ingestion-${var.environment}"
-  kms_key_name = var.pubsub_key_id
-  depends_on   = [var.kms_dependency]
+  name = "invoice-ingestion-${var.environment}"
 }
 
 resource "google_pubsub_topic" "invoice_ingestion_dlq" {
-  name         = "invoice-ingestion-dlq-${var.environment}"
-  kms_key_name = var.pubsub_key_id
-  depends_on   = [var.kms_dependency]
+  name = "invoice-ingestion-dlq-${var.environment}"
 }
 
 resource "google_pubsub_topic" "verified_invoices" {
-  name         = "verified-invoices-${var.environment}"
-  kms_key_name = var.pubsub_key_id
-  depends_on   = [var.kms_dependency]
+  name = "verified-invoices-${var.environment}"
 }
 
 resource "google_pubsub_topic" "hitl_events" {
-  name         = "hitl-events-${var.environment}"
-  kms_key_name = var.pubsub_key_id
-  depends_on   = [var.kms_dependency]
+  name = "hitl-events-${var.environment}"
 }
 
 # Grant Pub/Sub service agent permission to forward poisoned messages to DLQ & ack original subscription

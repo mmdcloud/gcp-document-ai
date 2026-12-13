@@ -1,9 +1,7 @@
 variable "project_id" { type = string }
 variable "region" { type = string }
 variable "environment" { type = string }
-variable "gcs_key_id" { type = string }
 variable "ingestion_topic_id" { type = string }
-variable "kms_dependency" { type = any }
 variable "processor_sa_email" { type = string }
 variable "hitl_ui_sa_email" { type = string }
 variable "retraining_sa_email" { type = string }
@@ -21,10 +19,6 @@ resource "google_storage_bucket" "raw_invoices" {
 
   versioning {
     enabled = true
-  }
-
-  encryption {
-    default_kms_key_name = var.gcs_key_id
   }
 
   lifecycle_rule {
@@ -45,8 +39,6 @@ resource "google_storage_bucket" "raw_invoices" {
       storage_class = "NEARLINE"
     }
   }
-
-  depends_on = [var.kms_dependency]
 }
 
 resource "google_storage_bucket" "batch_staging" {
@@ -56,10 +48,6 @@ resource "google_storage_bucket" "batch_staging" {
   public_access_prevention    = "enforced"
   force_destroy               = true
 
-  encryption {
-    default_kms_key_name = var.gcs_key_id
-  }
-
   lifecycle_rule {
     condition {
       age = 30
@@ -68,8 +56,6 @@ resource "google_storage_bucket" "batch_staging" {
       type = "Delete"
     }
   }
-
-  depends_on = [var.kms_dependency]
 }
 
 resource "google_storage_bucket" "retraining_dataset" {
@@ -82,12 +68,6 @@ resource "google_storage_bucket" "retraining_dataset" {
   versioning {
     enabled = true
   }
-
-  encryption {
-    default_kms_key_name = var.gcs_key_id
-  }
-
-  depends_on = [var.kms_dependency]
 }
 
 resource "google_storage_bucket" "dlq_archive" {
@@ -97,10 +77,6 @@ resource "google_storage_bucket" "dlq_archive" {
   public_access_prevention    = "enforced"
   force_destroy               = var.environment != "prod"
 
-  encryption {
-    default_kms_key_name = var.gcs_key_id
-  }
-
   lifecycle_rule {
     condition {
       age = 180
@@ -109,8 +85,6 @@ resource "google_storage_bucket" "dlq_archive" {
       type = "Delete"
     }
   }
-
-  depends_on = [var.kms_dependency]
 }
 
 resource "google_pubsub_topic_iam_member" "gcs_publisher" {

@@ -1,10 +1,10 @@
 output "raw_bucket_name" {
-  description = "Versioned CMEK GCS bucket where vendors upload raw invoices"
+  description = "Versioned GCS bucket where vendors upload raw invoices"
   value       = module.storage.raw_bucket_name
 }
 
 output "retraining_bucket_name" {
-  description = "CMEK GCS bucket storing HITL-corrected labeled documents for retraining"
+  description = "GCS bucket storing HITL-corrected labeled documents for retraining"
   value       = module.storage.retraining_bucket_name
 }
 
@@ -24,7 +24,7 @@ output "docai_processor_id" {
 }
 
 output "bigquery_dataset_id" {
-  description = "CMEK BigQuery dataset holding verified_invoices, processing_audit_log, and retraining_exports"
+  description = "BigQuery dataset holding verified_invoices, processing_audit_log, and retraining_exports"
   value       = module.data.dataset_id
 }
 

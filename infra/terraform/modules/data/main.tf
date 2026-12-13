@@ -1,21 +1,22 @@
 variable "project_id" { type = string }
 variable "region" { type = string }
 variable "environment" { type = string }
-variable "bigquery_key_id" { type = string }
-variable "kms_dependency" { type = any }
 variable "pii_authorized_members" { type = list(string) }
+variable "create_firestore_database" {
+  type    = bool
+  default = true
+}
+variable "firestore_database_id" {
+  type    = string
+  default = "(default)"
+}
 
 resource "google_bigquery_dataset" "ap_invoices" {
   dataset_id  = "ap_invoices_${var.environment}"
   location    = var.region
   description = "Accounts Payable normalized invoices, audit trail, and retraining manifests"
 
-  default_encryption_configuration {
-    kms_key_name = var.bigquery_key_id
-  }
-
   delete_contents_on_destroy = var.environment != "prod"
-  depends_on                 = [var.kms_dependency]
 }
 
 resource "google_bigquery_table" "verified_invoices" {
@@ -69,8 +70,9 @@ resource "google_bigquery_table_iam_member" "pii_table_readers" {
 }
 
 resource "google_firestore_database" "default" {
+  count                   = var.create_firestore_database ? 1 : 0
   project                 = var.project_id
-  name                    = "(default)"
+  name                    = var.firestore_database_id
   location_id             = var.region
   type                    = "FIRESTORE_NATIVE"
   delete_protection_state = var.environment == "prod" ? "DELETE_PROTECTION_ENABLED" : "DELETE_PROTECTION_DISABLED"
@@ -81,4 +83,6 @@ output "dataset_id" { value = google_bigquery_dataset.ap_invoices.dataset_id }
 output "verified_table_id" { value = google_bigquery_table.verified_invoices.table_id }
 output "audit_table_id" { value = google_bigquery_table.processing_audit_log.table_id }
 output "retraining_table_id" { value = google_bigquery_table.retraining_exports.table_id }
-output "firestore_database_name" { value = google_firestore_database.default.name }
+output "firestore_database_name" {
+  value = var.create_firestore_database ? google_firestore_database.default[0].name : var.firestore_database_id
+}

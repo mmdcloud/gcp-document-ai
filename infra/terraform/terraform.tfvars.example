@@ -6,6 +6,13 @@ processor_image             = "us-central1-docker.pkg.dev/your-gcp-project-id/ap
 hitl_ui_image               = "us-central1-docker.pkg.dev/your-gcp-project-id/ap-pipeline/hitl-review-ui:latest"
 retraining_image            = "us-central1-docker.pkg.dev/your-gcp-project-id/ap-pipeline/docai-retraining:latest"
 active_processor_version_id = ""
-hitl_reviewer_members       = ["group:ap-reviewers@example.com"]
-pii_authorized_members      = ["group:ap-finance-admins@example.com"]
+
+# Set real GCP principals (e.g. ["user:alice@yourcompany.com"] or ["group:ap-reviewers@yourcompany.com"])
+hitl_reviewer_members       = []
+pii_authorized_members      = []
 alert_notification_channels = []
+
+# Use a dedicated Firestore database ID if "(default)" already exists in your project,
+# or set create_firestore_database = false to reuse the existing "(default)" database.
+create_firestore_database = true
+firestore_database_id     = "ap-invoices-dev"
