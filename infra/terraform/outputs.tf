@@ -1,11 +1,11 @@
 output "raw_bucket_name" {
   description = "Versioned GCS bucket where vendors upload raw invoices"
-  value       = module.storage.raw_bucket_name
+  value       = module.raw_invoices_bucket.bucket_name
 }
 
 output "retraining_bucket_name" {
   description = "GCS bucket storing HITL-corrected labeled documents for retraining"
-  value       = module.storage.retraining_bucket_name
+  value       = module.retraining_dataset_bucket.bucket_name
 }
 
 output "processor_url" {

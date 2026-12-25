@@ -22,7 +22,7 @@ resource "google_bigquery_dataset" "ap_invoices" {
 resource "google_bigquery_table" "verified_invoices" {
   dataset_id          = google_bigquery_dataset.ap_invoices.dataset_id
   table_id            = "verified_invoices"
-  deletion_protection = var.environment == "prod"
+  deletion_protection = false
   schema              = file("${path.module}/schemas/verified_invoices.json")
 
   time_partitioning {
@@ -36,7 +36,7 @@ resource "google_bigquery_table" "verified_invoices" {
 resource "google_bigquery_table" "processing_audit_log" {
   dataset_id          = google_bigquery_dataset.ap_invoices.dataset_id
   table_id            = "processing_audit_log"
-  deletion_protection = var.environment == "prod"
+  deletion_protection = false
   schema              = file("${path.module}/schemas/processing_audit_log.json")
 
   time_partitioning {
@@ -50,7 +50,7 @@ resource "google_bigquery_table" "processing_audit_log" {
 resource "google_bigquery_table" "retraining_exports" {
   dataset_id          = google_bigquery_dataset.ap_invoices.dataset_id
   table_id            = "retraining_exports"
-  deletion_protection = var.environment == "prod"
+  deletion_protection = false
   schema              = file("${path.module}/schemas/retraining_exports.json")
 
   time_partitioning {

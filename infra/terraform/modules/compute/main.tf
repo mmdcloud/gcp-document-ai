@@ -96,9 +96,11 @@ resource "google_project_iam_member" "retraining_bq_viewer" {
 
 # Cloud Run v2: Invoice Processor
 resource "google_cloud_run_v2_service" "invoice_processor" {
-  name     = "ap-invoice-processor-${var.environment}"
-  location = var.region
-  ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  name                = "ap-invoice-processor-${var.environment}"
+  location            = var.region
+  deletion_protection = false
+  # Pub/Sub OIDC push requires INGRESS_TRAFFIC_ALL (still strictly IAM-gated to pubsub_invoker_sa)
+  ingress = "INGRESS_TRAFFIC_ALL"
 
   template {
     service_account                  = google_service_account.processor_sa.email
@@ -107,7 +109,7 @@ resource "google_cloud_run_v2_service" "invoice_processor" {
 
     scaling {
       min_instance_count = var.environment == "prod" ? 1 : 0
-      max_instance_count = 20
+      max_instance_count = 10
     }
 
     vpc_access {
@@ -238,9 +240,10 @@ resource "google_cloud_run_v2_service_iam_member" "pubsub_push_invoker" {
 
 # Cloud Run v2: HITL Review UI
 resource "google_cloud_run_v2_service" "hitl_review_ui" {
-  name     = "ap-hitl-review-ui-${var.environment}"
-  location = var.region
-  ingress  = "INGRESS_TRAFFIC_ALL"
+  name                = "ap-hitl-review-ui-${var.environment}"
+  location            = var.region
+  deletion_protection = false
+  ingress             = "INGRESS_TRAFFIC_ALL"
 
   template {
     service_account = google_service_account.hitl_ui_sa.email
@@ -325,8 +328,9 @@ resource "google_cloud_run_v2_service_iam_member" "hitl_reviewers" {
 
 # Cloud Run v2 Job: Periodic Document AI Retraining in QA
 resource "google_cloud_run_v2_job" "retraining_job" {
-  name     = "ap-docai-retraining-${var.environment}"
-  location = var.region
+  name                = "ap-docai-retraining-${var.environment}"
+  location            = var.region
+  deletion_protection = false
 
   template {
     template {
