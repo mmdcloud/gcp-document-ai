@@ -22,6 +22,7 @@ locals {
   dlq_topic_name       = "invoice-ingestion-dlq-${var.environment}"
   verified_topic_name  = "verified-invoices-${var.environment}"
   hitl_topic_name      = "hitl-events-${var.environment}"
+  subnet_name          = "ap-invoice-subnet-${var.environment}"
 }
 
 resource "google_project_service" "apis" {
@@ -31,36 +32,160 @@ resource "google_project_service" "apis" {
   disable_on_destroy = false
 }
 
-resource "google_artifact_registry_repository" "ap_pipeline" {
+module "artifact_registry" {
   count         = var.create_artifact_registry ? 1 : 0
-  project       = var.project_id
+  source        = "./modules/artifact-registry"
+  project_id    = var.project_id
   location      = var.region
   repository_id = var.artifact_registry_repo_id
-  format        = "DOCKER"
+  artifact_type = "DOCKER"
   description   = "Container images for AP Invoice Pipeline services"
 
   depends_on = [google_project_service.apis]
 }
 
-module "networking" {
-  source            = "./modules/networking"
-  project_id        = var.project_id
-  region            = var.region
-  environment       = var.environment
-  vpc_cidr          = var.vpc_cidr
-  enable_psc_egress = var.enable_psc_egress
+module "vpc" {
+  source                  = "./modules/vpc"
+  vpc_name                = "ap-invoice-vpc-${var.environment}"
+  auto_create_subnetworks = false
+  routing_mode            = "REGIONAL"
+
+  subnets = [
+    {
+      name                     = local.subnet_name
+      ip_cidr_range            = var.vpc_cidr
+      region                   = var.region
+      private_ip_google_access = true
+
+      log_config = {
+        aggregation_interval = "INTERVAL_5_MIN"
+        flow_sampling        = 0.25
+        metadata             = "INCLUDE_ALL_METADATA"
+      }
+    }
+  ]
+
+  firewall_data = [
+    {
+      name               = "ap-deny-external-egress-${var.environment}"
+      direction          = "EGRESS"
+      priority           = 65000
+      destination_ranges = ["0.0.0.0/0"]
+      deny_list = [
+        {
+          protocol = "all"
+        }
+      ]
+    },
+    {
+      name      = "ap-allow-private-google-egress-${var.environment}"
+      direction = "EGRESS"
+      priority  = 1000
+      destination_ranges = [
+        "199.36.153.8/30", # restricted.googleapis.com VIPs
+        "199.36.153.4/30", # private.googleapis.com VIPs
+        "10.254.0.0/16",   # PSC internal range
+      ]
+      allow_list = [
+        {
+          protocol = "tcp"
+          ports    = ["443"]
+        }
+      ]
+    }
+  ]
 
   depends_on = [google_project_service.apis]
 }
 
-module "data" {
-  source                    = "./modules/data"
-  project_id                = var.project_id
-  region                    = var.region
-  environment               = var.environment
-  pii_authorized_members    = var.pii_authorized_members
-  create_firestore_database = var.create_firestore_database
-  firestore_database_id     = var.firestore_database_id
+module "cloud_nat" {
+  source                             = "./modules/cloud-nat"
+  project_id                         = var.project_id
+  region                             = var.region
+  name                               = "ap-invoice-nat-${var.environment}"
+  create_router                      = true
+  router                             = "ap-invoice-router-${var.environment}"
+  network                            = module.vpc.vpc_id
+  nat_ip_allocate_option             = "AUTO_ONLY"
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+}
+
+# Private Service Connect endpoint for Google APIs (keeps Document AI / GCS / BQ traffic off public internet)
+resource "google_compute_global_address" "psc_google_apis" {
+  count        = var.enable_psc_egress ? 1 : 0
+  name         = "ap-psc-google-apis-${var.environment}"
+  purpose      = "PRIVATE_SERVICE_CONNECT"
+  address_type = "INTERNAL"
+  network      = module.vpc.vpc_id
+  address      = "10.254.0.10"
+}
+
+resource "google_compute_global_forwarding_rule" "psc_google_apis" {
+  count                 = var.enable_psc_egress ? 1 : 0
+  name                  = "appscgoogleapis${var.environment}"
+  target                = "all-apis"
+  network               = module.vpc.vpc_id
+  ip_address            = google_compute_global_address.psc_google_apis[0].id
+  load_balancing_scheme = ""
+}
+
+module "bigquery" {
+  source                     = "./modules/bigquery"
+  project_id                 = var.project_id
+  dataset_id                 = "ap_invoices_${var.environment}"
+  location                   = var.region
+  description                = "Accounts Payable normalized invoices, audit trail, and retraining manifests"
+  delete_contents_on_destroy = var.environment != "prod"
+
+  tables = {
+    verified_invoices = {
+      deletion_protection = false
+      schema              = file("${path.module}/schemas/verified_invoices.json")
+      clustering          = ["supplier_name", "currency", "invoice_id"]
+      time_partitioning = {
+        type  = "DAY"
+        field = "processed_at"
+      }
+      iam_members = [
+        for member in var.pii_authorized_members : {
+          role   = "roles/bigquery.dataViewer"
+          member = member
+        }
+      ]
+    }
+
+    processing_audit_log = {
+      deletion_protection = false
+      schema              = file("${path.module}/schemas/processing_audit_log.json")
+      clustering          = ["status", "doc_hash"]
+      time_partitioning = {
+        type  = "DAY"
+        field = "recorded_at"
+      }
+    }
+
+    retraining_exports = {
+      deletion_protection = false
+      schema              = file("${path.module}/schemas/retraining_exports.json")
+      time_partitioning = {
+        type  = "DAY"
+        field = "created_at"
+      }
+    }
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+module "firestore" {
+  source                  = "./modules/firestore"
+  create_database         = var.create_firestore_database
+  project_id              = var.project_id
+  database_id             = var.firestore_database_id
+  location_id             = var.region
+  type                    = "FIRESTORE_NATIVE"
+  delete_protection_state = var.environment == "prod" ? "DELETE_PROTECTION_ENABLED" : "DELETE_PROTECTION_DISABLED"
+  deletion_policy         = var.environment == "prod" ? "ABANDON" : "DELETE"
 
   depends_on = [google_project_service.apis]
 }
@@ -76,43 +201,333 @@ module "document_ai" {
   depends_on = [google_project_service.apis]
 }
 
-module "compute" {
-  source                      = "./modules/compute"
-  project_id                  = var.project_id
-  region                      = var.region
-  docai_location              = var.docai_location
-  environment                 = var.environment
-  network_name                = module.networking.network_name
-  subnetwork_name             = module.networking.subnetwork_name
-  processor_image             = var.processor_image
-  hitl_ui_image               = var.hitl_ui_image
-  retraining_image            = var.retraining_image
-  docai_processor_id          = module.document_ai.processor_id
-  active_processor_version_id = module.document_ai.active_processor_version_id
-  bq_dataset_id               = module.data.dataset_id
-  firestore_database_name     = module.data.firestore_database_name
-  raw_bucket_name             = local.raw_bucket_name
-  batch_staging_bucket_name   = local.batch_staging_bucket_name
-  retraining_bucket_name      = local.retraining_bucket_name
-  dlq_archive_bucket_name     = local.dlq_archive_bucket_name
-  ingestion_topic_name        = local.ingestion_topic_name
-  dlq_topic_name              = local.dlq_topic_name
-  verified_topic_name         = local.verified_topic_name
-  hitl_topic_name             = local.hitl_topic_name
-  max_file_size_bytes         = var.max_file_size_bytes
-  max_page_limit              = var.max_page_limit
-  min_global_confidence       = var.min_global_confidence
-  hitl_reviewer_members       = var.hitl_reviewer_members
+# Dedicated Pub/Sub OIDC Push Invoker Service Account (zero static keys)
+resource "google_service_account" "pubsub_invoker_sa" {
+  account_id   = "ap-pubsub-invoker-${var.environment}"
+  display_name = "Pub/Sub OIDC Push Invoker SA (${var.environment})"
 }
 
-module "messaging" {
-  source                  = "./modules/messaging"
-  project_id              = var.project_id
-  environment             = var.environment
-  processor_push_endpoint = module.compute.processor_push_endpoint
-  pubsub_invoker_sa_email = module.compute.pubsub_invoker_sa_email
-  processor_sa_email      = module.compute.processor_sa_email
-  hitl_ui_sa_email        = module.compute.hitl_ui_sa_email
+# Cloud Run v2: Invoice Processor
+module "invoice_processor" {
+  source                           = "./modules/cloud-run"
+  type                             = "SERVICE"
+  name                             = "ap-invoice-processor-${var.environment}"
+  location                         = var.region
+  project_id                       = var.project_id
+  deletion_protection              = false
+  ingress                          = "INGRESS_TRAFFIC_ALL"
+  service_account                  = null
+  create_service_account           = true
+  service_account_id               = "ap-invoice-processor-${var.environment}"
+  max_instance_request_concurrency = 10
+  timeout                          = "300s"
+  min_instance_count               = var.environment == "prod" ? 1 : 0
+  max_instance_count               = 10
+
+  service_account_roles = [
+    "roles/documentai.apiUser",
+    "roles/datastore.user",
+    "roles/bigquery.dataEditor",
+  ]
+
+  vpc_access = {
+    egress = "PRIVATE_RANGES_ONLY"
+    network_interfaces = [
+      {
+        network    = module.vpc.vpc_name
+        subnetwork = module.vpc.subnets[local.subnet_name].name
+      }
+    ]
+  }
+
+  containers = [
+    {
+      image    = var.processor_image
+      cpu_idle = true
+
+      env = [
+        { name = "AP_ENVIRONMENT", value = var.environment },
+        { name = "AP_PROJECT_ID", value = var.project_id },
+        { name = "AP_REGION", value = var.region },
+        { name = "AP_RAW_BUCKET", value = local.raw_bucket_name },
+        { name = "AP_BATCH_STAGING_BUCKET", value = local.batch_staging_bucket_name },
+        { name = "AP_RETRAINING_BUCKET", value = local.retraining_bucket_name },
+        { name = "AP_DLQ_ARCHIVE_BUCKET", value = local.dlq_archive_bucket_name },
+        { name = "AP_INGESTION_TOPIC", value = local.ingestion_topic_name },
+        { name = "AP_INGESTION_DLQ_TOPIC", value = local.dlq_topic_name },
+        { name = "AP_VERIFIED_INVOICE_TOPIC", value = local.verified_topic_name },
+        { name = "AP_HITL_EVENTS_TOPIC", value = local.hitl_topic_name },
+        { name = "AP_DOCAI_LOCATION", value = var.docai_location },
+        { name = "AP_DOCAI_PROCESSOR_ID", value = module.document_ai.processor_id },
+        { name = "AP_DOCAI_PROCESSOR_VERSION_ID", value = module.document_ai.active_processor_version_id },
+        { name = "AP_BQ_DATASET", value = module.bigquery.dataset_id },
+        { name = "AP_FIRESTORE_DATABASE", value = module.firestore.database_name },
+        { name = "AP_MAX_FILE_SIZE_BYTES", value = tostring(var.max_file_size_bytes) },
+        { name = "AP_MAX_PAGE_LIMIT", value = tostring(var.max_page_limit) },
+        { name = "AP_MIN_GLOBAL_CONFIDENCE", value = tostring(var.min_global_confidence) },
+        { name = "AP_BACKEND_MODE", value = "gcp" },
+      ]
+
+      startup_probe = [
+        {
+          initial_delay_seconds = 5
+          period_seconds        = 10
+          http_get              = [{ path = "/healthz" }]
+        }
+      ]
+
+      liveness_probe = [
+        {
+          period_seconds = 30
+          http_get       = [{ path = "/healthz" }]
+        }
+      ]
+    }
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "pubsub_push_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = module.invoice_processor.service_name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.pubsub_invoker_sa.email}"
+}
+
+# Cloud Run v2: HITL Review UI
+module "hitl_review_ui" {
+  source                 = "./modules/cloud-run"
+  type                   = "SERVICE"
+  name                   = "ap-hitl-review-ui-${var.environment}"
+  location               = var.region
+  project_id             = var.project_id
+  deletion_protection    = false
+  ingress                = "INGRESS_TRAFFIC_ALL"
+  service_account        = null
+  create_service_account = true
+  service_account_id     = "ap-hitl-ui-${var.environment}"
+  min_instance_count     = 0
+  max_instance_count     = 5
+
+  service_account_roles = [
+    "roles/datastore.user",
+    "roles/bigquery.dataEditor",
+  ]
+
+  iam_members = [
+    for member in var.hitl_reviewer_members : {
+      role   = "roles/run.invoker"
+      member = member
+    }
+  ]
+
+  vpc_access = {
+    egress = "PRIVATE_RANGES_ONLY"
+    network_interfaces = [
+      {
+        network    = module.vpc.vpc_name
+        subnetwork = module.vpc.subnets[local.subnet_name].name
+      }
+    ]
+  }
+
+  containers = [
+    {
+      image = var.hitl_ui_image
+
+      env = [
+        { name = "AP_ENVIRONMENT", value = var.environment },
+        { name = "AP_PROJECT_ID", value = var.project_id },
+        { name = "AP_REGION", value = var.region },
+        { name = "AP_RAW_BUCKET", value = local.raw_bucket_name },
+        { name = "AP_RETRAINING_BUCKET", value = local.retraining_bucket_name },
+        { name = "AP_VERIFIED_INVOICE_TOPIC", value = local.verified_topic_name },
+        { name = "AP_BQ_DATASET", value = module.bigquery.dataset_id },
+        { name = "AP_FIRESTORE_DATABASE", value = module.firestore.database_name },
+        { name = "AP_BACKEND_MODE", value = "gcp" },
+      ]
+
+      startup_probe = [
+        {
+          http_get = [{ path = "/healthz" }]
+        }
+      ]
+    }
+  ]
+}
+
+# Cloud Run v2 Job: Periodic Document AI Retraining in QA
+module "retraining_job" {
+  source                 = "./modules/cloud-run"
+  type                   = "JOB"
+  name                   = "ap-docai-retraining-${var.environment}"
+  location               = var.region
+  project_id             = var.project_id
+  deletion_protection    = false
+  service_account        = null
+  create_service_account = true
+  service_account_id     = "ap-retraining-job-${var.environment}"
+  timeout                = "3600s"
+
+  service_account_roles = [
+    "roles/documentai.editor",
+    "roles/bigquery.dataViewer",
+  ]
+
+  vpc_access = {
+    egress = "PRIVATE_RANGES_ONLY"
+    network_interfaces = [
+      {
+        network    = module.vpc.vpc_name
+        subnetwork = module.vpc.subnets[local.subnet_name].name
+      }
+    ]
+  }
+
+  containers = [
+    {
+      image = var.retraining_image
+      limits = {
+        cpu    = "2"
+        memory = "2Gi"
+      }
+
+      env = [
+        { name = "AP_ENVIRONMENT", value = var.environment },
+        { name = "AP_PROJECT_ID", value = var.project_id },
+        { name = "AP_DOCAI_LOCATION", value = var.docai_location },
+        { name = "AP_DOCAI_PROCESSOR_ID", value = module.document_ai.processor_id },
+        { name = "AP_RETRAINING_BUCKET", value = local.retraining_bucket_name },
+        { name = "AP_BACKEND_MODE", value = "gcp" },
+      ]
+    }
+  ]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "scheduler_retraining_runner" {
+  project  = var.project_id
+  location = var.region
+  name     = module.retraining_job.job_name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${module.retraining_job.service_account_email}"
+}
+
+module "weekly_retraining_scheduler" {
+  source      = "./modules/scheduler"
+  project     = var.project_id
+  name        = "ap-weekly-docai-retrain-${var.environment}"
+  description = "Weekly export & QA retraining trigger for HITL-corrected invoices"
+  schedule    = "0 2 * * 0"
+  time_zone   = "UTC"
+  region      = var.region
+
+  http_target = {
+    http_method = "POST"
+    uri         = "https://${var.region}-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/${var.project_id}/jobs/${module.retraining_job.job_name}:run"
+
+    oauth_token = {
+      service_account_email = module.retraining_job.service_account_email
+    }
+  }
+}
+
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
+module "pubsub_invoice_ingestion_dlq" {
+  source     = "./modules/pubsub"
+  project_id = var.project_id
+  topic_name = local.dlq_topic_name
+
+  topic_iam = {
+    bindings = {
+      "roles/pubsub.publisher" = [
+        "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com",
+        "serviceAccount:${module.invoice_processor.service_account_email}",
+      ]
+    }
+  }
+
+  subscriptions = {
+    dlq_inspection = {
+      subscription_name          = "invoice-ingestion-dlq-sub-${var.environment}"
+      ack_deadline_seconds       = 60
+      message_retention_duration = "1209600s" # 14 days
+    }
+  }
+}
+
+module "pubsub_invoice_ingestion" {
+  source     = "./modules/pubsub"
+  project_id = var.project_id
+  topic_name = local.ingestion_topic_name
+
+  subscriptions = {
+    push = {
+      subscription_name          = "invoice-ingestion-push-${var.environment}"
+      ack_deadline_seconds       = 300
+      message_retention_duration = "604800s" # 7 days
+      minimum_backoff            = "10s"
+      maximum_backoff            = "600s"
+      dead_letter_topic          = module.pubsub_invoice_ingestion_dlq.topic_id
+      max_delivery_attempts      = 5
+
+      push_config = {
+        push_endpoint = "${module.invoice_processor.service_uri}/pubsub/push"
+        oidc_token = {
+          service_account_email = google_service_account.pubsub_invoker_sa.email
+          audience              = module.invoice_processor.service_uri
+        }
+      }
+
+      iam = {
+        bindings = {
+          "roles/pubsub.subscriber" = [
+            "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com",
+          ]
+        }
+      }
+    }
+  }
+
+  depends_on = [module.pubsub_invoice_ingestion_dlq]
+}
+
+module "pubsub_verified_invoices" {
+  source     = "./modules/pubsub"
+  project_id = var.project_id
+  topic_name = local.verified_topic_name
+
+  topic_iam = {
+    bindings = {
+      "roles/pubsub.publisher" = [
+        "serviceAccount:${module.invoice_processor.service_account_email}",
+        "serviceAccount:${module.hitl_review_ui.service_account_email}",
+      ]
+    }
+  }
+
+  subscriptions = {
+    erp = {
+      subscription_name    = "verified-invoices-erp-sub-${var.environment}"
+      ack_deadline_seconds = 60
+    }
+  }
+}
+
+module "pubsub_hitl_events" {
+  source     = "./modules/pubsub"
+  project_id = var.project_id
+  topic_name = local.hitl_topic_name
+
+  topic_iam = {
+    bindings = {
+      "roles/pubsub.publisher" = [
+        "serviceAccount:${module.invoice_processor.service_account_email}",
+      ]
+    }
+  }
 }
 
 data "google_storage_project_service_account" "gcs_sa" {
@@ -120,7 +535,7 @@ data "google_storage_project_service_account" "gcs_sa" {
 }
 
 resource "google_pubsub_topic_iam_member" "gcs_publisher" {
-  topic  = module.messaging.ingestion_topic_id
+  topic  = module.pubsub_invoice_ingestion.topic_id
   role   = "roles/pubsub.publisher"
   member = "serviceAccount:${data.google_storage_project_service_account.gcs_sa.email_address}"
 }
@@ -157,7 +572,7 @@ module "raw_invoices_bucket" {
 
   notifications = [
     {
-      topic_id       = module.messaging.ingestion_topic_id
+      topic_id       = module.pubsub_invoice_ingestion.topic_id
       payload_format = "JSON_API_V1"
       event_types    = ["OBJECT_FINALIZE"]
     }
@@ -165,8 +580,8 @@ module "raw_invoices_bucket" {
 
   set_viewer_roles = true
   viewers = [
-    "serviceAccount:${module.compute.processor_sa_email}",
-    "serviceAccount:${module.compute.hitl_ui_sa_email}",
+    "serviceAccount:${module.invoice_processor.service_account_email}",
+    "serviceAccount:${module.hitl_review_ui.service_account_email}",
   ]
 
   depends_on = [google_pubsub_topic_iam_member.gcs_publisher]
@@ -195,7 +610,7 @@ module "batch_staging_bucket" {
 
   set_admin_roles = true
   admins = [
-    "serviceAccount:${module.compute.processor_sa_email}",
+    "serviceAccount:${module.invoice_processor.service_account_email}",
   ]
 }
 
@@ -211,8 +626,8 @@ module "retraining_dataset_bucket" {
 
   set_admin_roles = true
   admins = [
-    "serviceAccount:${module.compute.hitl_ui_sa_email}",
-    "serviceAccount:${module.compute.retraining_sa_email}",
+    "serviceAccount:${module.hitl_review_ui.service_account_email}",
+    "serviceAccount:${module.retraining_job.service_account_email}",
   ]
 }
 
@@ -325,7 +740,7 @@ module "alert_dlq_spike" {
   conditions = [
     {
       display_name    = "Undelivered messages in DLQ > 0"
-      filter          = "resource.type=\"pubsub_subscription\" AND resource.labels.subscription_id=\"${module.messaging.dlq_subscription_name}\" AND metric.type=\"pubsub.googleapis.com/subscription/num_undelivered_messages\""
+      filter          = "resource.type=\"pubsub_subscription\" AND resource.labels.subscription_id=\"${module.pubsub_invoice_ingestion_dlq.subscription_names["dlq_inspection"]}\" AND metric.type=\"pubsub.googleapis.com/subscription/num_undelivered_messages\""
       duration        = "60s"
       comparison      = "COMPARISON_GT"
       threshold_value = 0
@@ -424,7 +839,7 @@ module "ap_pipeline_dashboard" {
               dataSets = [{
                 timeSeriesQuery = {
                   timeSeriesFilter = {
-                    filter = "resource.type=\"pubsub_subscription\" AND resource.labels.subscription_id=\"${module.messaging.dlq_subscription_name}\" AND metric.type=\"pubsub.googleapis.com/subscription/num_undelivered_messages\""
+                    filter = "resource.type=\"pubsub_subscription\" AND resource.labels.subscription_id=\"${module.pubsub_invoice_ingestion_dlq.subscription_names["dlq_inspection"]}\" AND metric.type=\"pubsub.googleapis.com/subscription/num_undelivered_messages\""
                   }
                 }
               }]

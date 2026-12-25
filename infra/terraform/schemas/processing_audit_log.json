@@ -1,0 +1,15 @@
+[
+  {"name": "audit_id", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "document_id", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "doc_hash", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "gcs_uri", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "status", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "execution_mode", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "page_count", "type": "INT64", "mode": "REQUIRED"},
+  {"name": "average_confidence", "type": "FLOAT64", "mode": "NULLABLE"},
+  {"name": "failure_reasons", "type": "STRING", "mode": "REPEATED"},
+  {"name": "latency_ms", "type": "FLOAT64", "mode": "REQUIRED"},
+  {"name": "estimated_cost_usd", "type": "FLOAT64", "mode": "REQUIRED"},
+  {"name": "trace_id", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "recorded_at", "type": "TIMESTAMP", "mode": "REQUIRED"}
+]

@@ -1,0 +1,10 @@
+[
+  {"name": "sample_id", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "document_id", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "doc_hash", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "source_gcs_uri", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "labeled_json_gcs_uri", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "reviewer_id", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "corrected_fields", "type": "STRING", "mode": "REPEATED"},
+  {"name": "created_at", "type": "TIMESTAMP", "mode": "REQUIRED"}
+]
