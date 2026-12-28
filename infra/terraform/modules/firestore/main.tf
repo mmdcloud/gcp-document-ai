@@ -10,3 +10,24 @@ resource "google_firestore_database" "this" {
   delete_protection_state           = var.delete_protection_state
   deletion_policy                   = var.deletion_policy
 }
+
+resource "google_firestore_index" "this" {
+  for_each = {
+    for idx in var.indexes :
+    "${idx.collection}:${join(",", [for f in idx.fields : "${f.field_path}=${coalesce(f.order, f.array_config, "")}"])}" => idx
+  }
+
+  project     = var.project_id
+  database    = var.create_database ? google_firestore_database.this[0].name : var.database_id
+  collection  = each.value.collection
+  query_scope = each.value.query_scope
+
+  dynamic "fields" {
+    for_each = each.value.fields
+    content {
+      field_path   = fields.value.field_path
+      order        = fields.value.order
+      array_config = fields.value.array_config
+    }
+  }
+}

@@ -169,7 +169,7 @@ variable "subscriptions" {
     retain_acked_messages        = optional(bool, false)
     filter                       = optional(string, null)
     enable_exactly_once_delivery = optional(bool, false)
-    enable_message_ordering      = optional(string, null)
+    enable_message_ordering      = optional(bool, null)
     # Expiration Policy
     ttl = optional(string, "") # Set to "" to never expire
 

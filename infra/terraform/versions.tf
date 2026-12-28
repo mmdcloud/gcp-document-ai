@@ -10,6 +10,14 @@ terraform {
       source  = "hashicorp/google-beta"
       version = ">= 5.30.0, < 7.0.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = ">= 3.0.0"
+    }
+    time = {
+      source  = "hashicorp/time"
+      version = ">= 0.9.0"
+    }
   }
 
   # Configure remote GCS state per environment:

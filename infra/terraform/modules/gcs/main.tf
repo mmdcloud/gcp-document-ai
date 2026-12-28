@@ -177,12 +177,11 @@ resource "time_sleep" "destroy_wait_50_seconds" {
 }
 
 resource "google_storage_anywhere_cache" "cache" {
-  count           = var.enable_storage_anywhere_cache != null ? 1 : 0
-  bucket          = google_storage_bucket.bucket.name
-  zone            = var.enable_storage_anywhere_cache.zone
-  ttl             = var.enable_storage_anywhere_cache.ttl
-  ingest_on_write = var.enable_storage_anywhere_cache.ingest_on_write
-  depends_on      = [time_sleep.destroy_wait_50_seconds]
+  count      = var.enable_storage_anywhere_cache != null ? 1 : 0
+  bucket     = google_storage_bucket.bucket.name
+  zone       = var.enable_storage_anywhere_cache.zone
+  ttl        = var.enable_storage_anywhere_cache.ttl
+  depends_on = [time_sleep.destroy_wait_50_seconds]
 }
 
 # --------------------------------------------------------------------------------------------

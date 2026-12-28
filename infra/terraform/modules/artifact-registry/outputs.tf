@@ -7,7 +7,7 @@ output "repository_name" {
 }
 
 output "project_config_name" {
-  value = try(google_artifact_registry_project_config.this[0].name, null)
+  value = null
 }
 
 output "vpcsc_config_name" {

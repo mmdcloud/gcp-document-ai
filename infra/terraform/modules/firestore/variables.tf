@@ -67,3 +67,17 @@ variable "deletion_policy" {
     error_message = "deletion_policy must be DELETE or ABANDON."
   }
 }
+
+variable "indexes" {
+  description = "Composite indexes to create in the Firestore database."
+  type = list(object({
+    collection  = string
+    query_scope = optional(string, "COLLECTION")
+    fields = list(object({
+      field_path   = string
+      order        = optional(string)
+      array_config = optional(string)
+    }))
+  }))
+  default = []
+}

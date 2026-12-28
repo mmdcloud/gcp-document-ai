@@ -535,13 +535,10 @@
 # }
 locals {
   common_labels = merge(
-    var.labels,
     {
-      application = "carshub"
-      managed_by  = "terraform"
-      cost_center = "engineering"
-      compliance  = "pci-dss"
-    }
+      managed_by = "terraform"
+    },
+    var.labels
   )
 }
 
@@ -878,6 +875,7 @@ resource "google_cloud_run_v2_service" "cloud_run_service" {
         base_image_uri = containers.value.base_image_uri
 
         resources {
+          limits            = containers.value.limits
           cpu_idle          = containers.value["cpu_idle"]
           startup_cpu_boost = containers.value["startup_cpu_boost"]
         }
@@ -1142,8 +1140,7 @@ resource "google_cloud_run_v2_worker_pool" "worker_pool" {
     dynamic "vpc_access" {
       for_each = var.vpc_access != null ? [var.vpc_access] : []
       content {
-        connector = vpc_access.value.vpc_connector_name
-        egress    = vpc_access.value.egress
+        egress = vpc_access.value.egress
 
         dynamic "network_interfaces" {
           for_each = vpc_access.value.network_interfaces
@@ -1167,79 +1164,6 @@ resource "google_cloud_run_v2_worker_pool" "worker_pool" {
 
         resources {
           limits = containers.value.limits
-        }
-
-        dynamic "liveness_probe" {
-          for_each = containers.value.liveness_probe
-          content {
-            failure_threshold     = liveness_probe.value.failure_threshold
-            period_seconds        = liveness_probe.value.period_seconds
-            timeout_seconds       = liveness_probe.value.timeout_seconds
-            initial_delay_seconds = liveness_probe.value.initial_delay_seconds
-
-            dynamic "grpc" {
-              for_each = liveness_probe.value.grpc
-              content {
-                port    = grpc.value.port
-                service = grpc.value.service
-              }
-            }
-
-            dynamic "http_get" {
-              for_each = liveness_probe.value.http_get
-              content {
-                path = http_get.value.path
-                port = http_get.value.port
-              }
-            }
-
-            dynamic "tcp_socket" {
-              for_each = liveness_probe.value.tcp_socket
-              content {
-                port = tcp_socket.value.port
-              }
-            }
-          }
-        }
-
-        dynamic "startup_probe" {
-          for_each = containers.value.startup_probe
-          content {
-            failure_threshold     = startup_probe.value.failure_threshold
-            initial_delay_seconds = startup_probe.value.initial_delay_seconds
-            period_seconds        = startup_probe.value.period_seconds
-            timeout_seconds       = startup_probe.value.timeout_seconds
-
-            dynamic "grpc" {
-              for_each = startup_probe.value.grpc
-              content {
-                port    = grpc.value.port
-                service = grpc.value.service
-              }
-            }
-
-            dynamic "http_get" {
-              for_each = startup_probe.value.http_get
-              content {
-                path = http_get.value.path
-                port = http_get.value.port
-                dynamic "http_headers" {
-                  for_each = http_get.value.http_headers
-                  content {
-                    name  = http_headers.value.name
-                    value = http_headers.value.value
-                  }
-                }
-              }
-            }
-
-            dynamic "tcp_socket" {
-              for_each = startup_probe.value.tcp_socket
-              content {
-                port = tcp_socket.value.port
-              }
-            }
-          }
         }
 
         dynamic "volume_mounts" {

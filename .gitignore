@@ -10,6 +10,9 @@ venv/
 dist/
 build/
 
+infra/terraform/terraform.*
+infra/terraform/.terraform*
+
 # Terraform
 .terraform/
 *.tfstate

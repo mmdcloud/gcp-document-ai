@@ -9,7 +9,7 @@ variable "combiner" {
 }
 
 variable "enabled" {
-  type    = string
+  type    = bool
   default = false
 }
 

@@ -11,6 +11,8 @@ locals {
     "monitoring.googleapis.com",
     "logging.googleapis.com",
     "artifactregistry.googleapis.com",
+    "iam.googleapis.com",
+    "dns.googleapis.com",
   ])
 
   raw_bucket_name           = "${var.project_id}-ap-raw-invoices-${var.environment}"
@@ -129,6 +131,43 @@ resource "google_compute_global_forwarding_rule" "psc_google_apis" {
   load_balancing_scheme = ""
 }
 
+resource "google_dns_managed_zone" "googleapis_psc" {
+  count       = var.enable_psc_egress ? 1 : 0
+  project     = var.project_id
+  name        = "ap-googleapis-psc-${var.environment}"
+  dns_name    = "googleapis.com."
+  description = "Route *.googleapis.com to Private Service Connect endpoint"
+  visibility  = "private"
+
+  private_visibility_config {
+    networks {
+      network_url = module.vpc.vpc_id
+    }
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_dns_record_set" "googleapis_psc_wildcard" {
+  count        = var.enable_psc_egress ? 1 : 0
+  project      = var.project_id
+  managed_zone = google_dns_managed_zone.googleapis_psc[0].name
+  name         = "*.googleapis.com."
+  type         = "A"
+  ttl          = 300
+  rrdatas      = [google_compute_global_address.psc_google_apis[0].address]
+}
+
+resource "google_dns_record_set" "googleapis_psc_apex" {
+  count        = var.enable_psc_egress ? 1 : 0
+  project      = var.project_id
+  managed_zone = google_dns_managed_zone.googleapis_psc[0].name
+  name         = "googleapis.com."
+  type         = "A"
+  ttl          = 300
+  rrdatas      = [google_compute_global_address.psc_google_apis[0].address]
+}
+
 module "bigquery" {
   source                     = "./modules/bigquery"
   project_id                 = var.project_id
@@ -187,6 +226,22 @@ module "firestore" {
   delete_protection_state = var.environment == "prod" ? "DELETE_PROTECTION_ENABLED" : "DELETE_PROTECTION_DISABLED"
   deletion_policy         = var.environment == "prod" ? "ABANDON" : "DELETE"
 
+  indexes = [
+    {
+      collection = "hitl_reviews"
+      fields = [
+        {
+          field_path = "status"
+          order      = "ASCENDING"
+        },
+        {
+          field_path = "created_at"
+          order      = "DESCENDING"
+        },
+      ]
+    }
+  ]
+
   depends_on = [google_project_service.apis]
 }
 
@@ -205,6 +260,8 @@ module "document_ai" {
 resource "google_service_account" "pubsub_invoker_sa" {
   account_id   = "ap-pubsub-invoker-${var.environment}"
   display_name = "Pub/Sub OIDC Push Invoker SA (${var.environment})"
+
+  depends_on = [google_project_service.apis]
 }
 
 # Cloud Run v2: Invoice Processor
@@ -224,6 +281,11 @@ module "invoice_processor" {
   min_instance_count               = var.environment == "prod" ? 1 : 0
   max_instance_count               = 10
 
+  labels = {
+    environment = var.environment
+    pipeline    = "ap-invoice"
+  }
+
   service_account_roles = [
     "roles/documentai.apiUser",
     "roles/datastore.user",
@@ -231,7 +293,7 @@ module "invoice_processor" {
   ]
 
   vpc_access = {
-    egress = "PRIVATE_RANGES_ONLY"
+    egress = var.enable_psc_egress ? "ALL_TRAFFIC" : "PRIVATE_RANGES_ONLY"
     network_interfaces = [
       {
         network    = module.vpc.vpc_name
@@ -244,6 +306,10 @@ module "invoice_processor" {
     {
       image    = var.processor_image
       cpu_idle = true
+      limits = {
+        cpu    = "2"
+        memory = "1Gi"
+      }
 
       env = [
         { name = "AP_ENVIRONMENT", value = var.environment },
@@ -309,6 +375,11 @@ module "hitl_review_ui" {
   min_instance_count     = 0
   max_instance_count     = 5
 
+  labels = {
+    environment = var.environment
+    pipeline    = "ap-invoice"
+  }
+
   service_account_roles = [
     "roles/datastore.user",
     "roles/bigquery.dataEditor",
@@ -322,7 +393,7 @@ module "hitl_review_ui" {
   ]
 
   vpc_access = {
-    egress = "PRIVATE_RANGES_ONLY"
+    egress = var.enable_psc_egress ? "ALL_TRAFFIC" : "PRIVATE_RANGES_ONLY"
     network_interfaces = [
       {
         network    = module.vpc.vpc_name
@@ -334,6 +405,10 @@ module "hitl_review_ui" {
   containers = [
     {
       image = var.hitl_ui_image
+      limits = {
+        cpu    = "1"
+        memory = "512Mi"
+      }
 
       env = [
         { name = "AP_ENVIRONMENT", value = var.environment },
@@ -369,13 +444,18 @@ module "retraining_job" {
   service_account_id     = "ap-retraining-job-${var.environment}"
   timeout                = "3600s"
 
+  labels = {
+    environment = var.environment
+    pipeline    = "ap-invoice"
+  }
+
   service_account_roles = [
     "roles/documentai.editor",
     "roles/bigquery.dataViewer",
   ]
 
   vpc_access = {
-    egress = "PRIVATE_RANGES_ONLY"
+    egress = var.enable_psc_egress ? "ALL_TRAFFIC" : "PRIVATE_RANGES_ONLY"
     network_interfaces = [
       {
         network    = module.vpc.vpc_name
@@ -435,6 +515,14 @@ data "google_project" "current" {
   project_id = var.project_id
 }
 
+resource "google_project_service_identity" "pubsub_sa" {
+  provider = google-beta
+  project  = var.project_id
+  service  = "pubsub.googleapis.com"
+
+  depends_on = [google_project_service.apis]
+}
+
 module "pubsub_invoice_ingestion_dlq" {
   source     = "./modules/pubsub"
   project_id = var.project_id
@@ -443,7 +531,7 @@ module "pubsub_invoice_ingestion_dlq" {
   topic_iam = {
     bindings = {
       "roles/pubsub.publisher" = [
-        "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com",
+        "serviceAccount:${google_project_service_identity.pubsub_sa.email}",
         "serviceAccount:${module.invoice_processor.service_account_email}",
       ]
     }
@@ -484,7 +572,7 @@ module "pubsub_invoice_ingestion" {
       iam = {
         bindings = {
           "roles/pubsub.subscriber" = [
-            "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com",
+            "serviceAccount:${google_project_service_identity.pubsub_sa.email}",
           ]
         }
       }
@@ -532,6 +620,8 @@ module "pubsub_hitl_events" {
 
 data "google_storage_project_service_account" "gcs_sa" {
   project = var.project_id
+
+  depends_on = [google_project_service.apis]
 }
 
 resource "google_pubsub_topic_iam_member" "gcs_publisher" {
@@ -671,6 +761,8 @@ module "metric_processing_latency" {
       scale              = 50.0
     }
   }
+
+  depends_on = [google_project_service.apis]
 }
 
 module "metric_confidence_distribution" {
@@ -689,6 +781,8 @@ module "metric_confidence_distribution" {
       offset             = 0.0
     }
   }
+
+  depends_on = [google_project_service.apis]
 }
 
 module "metric_hitl_fallback_count" {
@@ -698,6 +792,8 @@ module "metric_hitl_fallback_count" {
   filter       = "resource.type=\"cloud_run_revision\" AND jsonPayload.metric_type=\"hitl_fallback_count\""
   metric_kind  = "DELTA"
   value_type   = "INT64"
+
+  depends_on = [google_project_service.apis]
 }
 
 module "metric_docai_error_count" {
@@ -707,6 +803,8 @@ module "metric_docai_error_count" {
   filter       = "resource.type=\"cloud_run_revision\" AND jsonPayload.metric_type=\"docai_error_count\""
   metric_kind  = "DELTA"
   value_type   = "INT64"
+
+  depends_on = [google_project_service.apis]
 }
 
 module "metric_docai_estimated_cost" {
@@ -726,6 +824,8 @@ module "metric_docai_estimated_cost" {
       offset             = 0.0
     }
   }
+
+  depends_on = [google_project_service.apis]
 }
 
 # Alert 1: Dead-Letter Queue Spike
@@ -751,6 +851,8 @@ module "alert_dlq_spike" {
       }
     }
   ]
+
+  depends_on = [google_project_service.apis]
 }
 
 # Alert 2: Document AI Quota / Error Rate Spike
@@ -776,6 +878,8 @@ module "alert_docai_error_spike" {
       }
     }
   ]
+
+  depends_on = [google_project_service.apis]
 }
 
 # Alert 3: HITL Fallback Surge
@@ -801,6 +905,8 @@ module "alert_hitl_fallback_surge" {
       }
     }
   ]
+
+  depends_on = [google_project_service.apis]
 }
 
 # Cloud Monitoring Dashboard
@@ -893,4 +999,6 @@ module "ap_pipeline_dashboard" {
       ]
     }
   })
+
+  depends_on = [google_project_service.apis]
 }

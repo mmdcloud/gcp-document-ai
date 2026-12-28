@@ -200,8 +200,8 @@ variable "containers" {
     working_dir    = optional(string)
     base_image_uri = optional(string) # SERVICE only
 
-    # JOB uses resources.limits; SERVICE uses resources.cpu_idle / startup_cpu_boost
-    limits            = optional(map(string)) # JOB only
+    # JOB and SERVICE support resources.limits; SERVICE also uses cpu_idle / startup_cpu_boost
+    limits            = optional(map(string)) # JOB and SERVICE
     cpu_idle          = optional(bool, true)  # SERVICE only
     startup_cpu_boost = optional(bool, false) # SERVICE only
 
