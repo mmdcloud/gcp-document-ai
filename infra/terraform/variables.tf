@@ -63,6 +63,18 @@ variable "enable_psc_egress" {
   default     = true
 }
 
+variable "enable_cloud_nat" {
+  description = "Provision Cloud Router and Cloud NAT (disabled by default to avoid hourly idle charges when PSC or serverless egress is used)"
+  type        = bool
+  default     = false
+}
+
+variable "retraining_schedule_paused" {
+  description = "Whether to pause the weekly Document AI retraining Cloud Scheduler job (defaults to true in dev, false in qa/prod)"
+  type        = bool
+  default     = null
+}
+
 variable "max_file_size_bytes" {
   description = "Cost guardrail: maximum allowed invoice file size in bytes"
   type        = number
@@ -112,13 +124,25 @@ variable "firestore_database_id" {
 }
 
 variable "artifact_registry_repo_id" {
-  description = "Artifact Registry Docker repository ID to create for container images"
+  description = "Artifact Registry Docker repository ID (defaults to the repo parsed from processor_image, or ap-pipeline)"
   type        = string
-  default     = "ap-pipeline"
+  default     = ""
 }
 
 variable "create_artifact_registry" {
-  description = "Whether Terraform should create the Artifact Registry Docker repository (keep false if created by scripts/build_and_push.sh)"
+  description = "Whether Terraform should create the Artifact Registry Docker repository (keep false if created externally)"
   type        = bool
   default     = false
+}
+
+variable "auto_build_images" {
+  description = "Whether Terraform should automatically build and push the 3 service container images via scripts/build_and_push.sh before deploying Cloud Run"
+  type        = bool
+  default     = true
+}
+
+variable "image_tag" {
+  description = "Tag passed to scripts/build_and_push.sh when auto_build_images is true (defaults to the tag parsed from processor_image, or latest)"
+  type        = string
+  default     = ""
 }

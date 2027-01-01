@@ -25,6 +25,27 @@ locals {
   verified_topic_name  = "verified-invoices-${var.environment}"
   hitl_topic_name      = "hitl-events-${var.environment}"
   subnet_name          = "ap-invoice-subnet-${var.environment}"
+
+  repo_root = abspath("${path.module}/../..")
+  image_source_files = sort([
+    for f in concat(
+      tolist(fileset(local.repo_root, "shared/**")),
+      tolist(fileset(local.repo_root, "services/**")),
+      ["scripts/build_and_push.sh"],
+    ) : f if !can(regex("(^|/)__pycache__/|\\.pyc$", f))
+  ])
+  image_source_hash = sha256(join(",", [
+    for f in local.image_source_files : "${f}:${filesha256("${local.repo_root}/${f}")}"
+  ]))
+  effective_repo_id = coalesce(
+    var.artifact_registry_repo_id != "" ? var.artifact_registry_repo_id : null,
+    try(element(split("/", var.processor_image), 2), null),
+    "ap-pipeline",
+  )
+  effective_image_tag = coalesce(
+    var.image_tag != "" ? var.image_tag : null,
+    try(split(":", element(split("/", var.processor_image), length(split("/", var.processor_image)) - 1))[1], "latest"),
+  )
 }
 
 resource "google_project_service" "apis" {
@@ -39,11 +60,33 @@ module "artifact_registry" {
   source        = "./modules/artifact-registry"
   project_id    = var.project_id
   location      = var.region
-  repository_id = var.artifact_registry_repo_id
+  repository_id = local.effective_repo_id
   artifact_type = "DOCKER"
   description   = "Container images for AP Invoice Pipeline services"
 
   depends_on = [google_project_service.apis]
+}
+
+resource "terraform_data" "build_and_push_images" {
+  count = var.auto_build_images ? 1 : 0
+
+  triggers_replace = [
+    var.project_id,
+    var.region,
+    local.effective_repo_id,
+    local.effective_image_tag,
+    local.image_source_hash,
+  ]
+
+  provisioner "local-exec" {
+    working_dir = local.repo_root
+    command     = "bash scripts/build_and_push.sh ${var.project_id} ${var.region} ${local.effective_repo_id} ${local.effective_image_tag}"
+  }
+
+  depends_on = [
+    google_project_service.apis,
+    module.artifact_registry,
+  ]
 }
 
 module "vpc" {
@@ -101,6 +144,7 @@ module "vpc" {
 }
 
 module "cloud_nat" {
+  count                              = var.enable_cloud_nat ? 1 : 0
   source                             = "./modules/cloud-nat"
   project_id                         = var.project_id
   region                             = var.region
@@ -284,6 +328,7 @@ module "invoice_processor" {
   labels = {
     environment = var.environment
     pipeline    = "ap-invoice"
+    source_hash = var.auto_build_images ? substr(local.image_source_hash, 0, 12) : "external"
   }
 
   service_account_roles = [
@@ -350,6 +395,8 @@ module "invoice_processor" {
       ]
     }
   ]
+
+  depends_on = [terraform_data.build_and_push_images]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "pubsub_push_invoker" {
@@ -378,6 +425,7 @@ module "hitl_review_ui" {
   labels = {
     environment = var.environment
     pipeline    = "ap-invoice"
+    source_hash = var.auto_build_images ? substr(local.image_source_hash, 0, 12) : "external"
   }
 
   service_account_roles = [
@@ -429,6 +477,8 @@ module "hitl_review_ui" {
       ]
     }
   ]
+
+  depends_on = [terraform_data.build_and_push_images]
 }
 
 # Cloud Run v2 Job: Periodic Document AI Retraining in QA
@@ -447,6 +497,7 @@ module "retraining_job" {
   labels = {
     environment = var.environment
     pipeline    = "ap-invoice"
+    source_hash = var.auto_build_images ? substr(local.image_source_hash, 0, 12) : "external"
   }
 
   service_account_roles = [
@@ -482,6 +533,8 @@ module "retraining_job" {
       ]
     }
   ]
+
+  depends_on = [terraform_data.build_and_push_images]
 }
 
 resource "google_cloud_run_v2_job_iam_member" "scheduler_retraining_runner" {
@@ -500,6 +553,7 @@ module "weekly_retraining_scheduler" {
   schedule    = "0 2 * * 0"
   time_zone   = "UTC"
   region      = var.region
+  paused      = var.retraining_schedule_paused != null ? var.retraining_schedule_paused : (var.environment == "dev")
 
   http_target = {
     http_method = "POST"

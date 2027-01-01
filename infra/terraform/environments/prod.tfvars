@@ -8,3 +8,5 @@ retraining_image            = "us-central1-docker.pkg.dev/ap-invoice-pipeline-pr
 active_processor_version_id = "pretrained-invoice-v2.0-2024-01-01"
 enable_psc_egress           = true
 min_global_confidence       = 0.85
+artifact_registry_repo_id   = "ap"
+auto_build_images           = false
